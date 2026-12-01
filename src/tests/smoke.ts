@@ -53,6 +53,7 @@ import { createAskGemTool } from "../tools/askGem.js";
 import { gemFlag, gemModeFlag, serveArgs } from "../args.js";
 import { startServer } from "../server/openai.js";
 import { isDialogRace } from "../driver/processGuards.js";
+import { fromAnthropic, aliasForClaudeModel } from "../server/anthropic.js";
 import {
   buildFreshPrompt,
   buildContinuationPrompt,
@@ -1524,6 +1525,12 @@ async function main() {
     assert.ok(byAlias("fast").matches("Standard thinking Quick everyday help"));
     assert.ok(byAlias("pro").matches("High thinking Complex problem solving"));
     assert.ok(!byAlias("fast").matches("3.5 Flash-Lite Fastest answers"), "lite is not flash");
+    // Newest menu (Dec 2026): Auto / Everyday help / Deeper analysis / Code & complex work
+    assert.ok(byAlias("fast").matches("Auto Adapts to your needs"), "the default alias means Auto");
+    assert.ok(byAlias("fast").matches("Auto"), "and matches the picker's own label");
+    assert.ok(byAlias("fastest").matches("Everyday help 4 Hydrogen"));
+    assert.ok(byAlias("pro").matches("Code & complex work 4 Carbon"));
+    assert.ok(!byAlias("fast").matches("Everyday help 4 Hydrogen"));
     // The thinking toggle must not grab a model entry
     assert.ok(EXTENDED_THINKING.matches("Extended thinking"));
     assert.ok(!EXTENDED_THINKING.matches("Standard thinking Quick everyday help"));
@@ -1748,7 +1755,107 @@ async function main() {
       ).json();
       assert.equal(second.choices[0].message.content, "It is 31C in Chennai.");
       assert.equal(driver.newConversationCalls, 1, "the second request continued the thread");
-      assert.match(driver.prompts[1], /^Function result \(call-[0-9a-f]+\):\n31C$/, "only the new turn was sent");
+      assert.match(driver.prompts[1], /^Function result \(call-[0-9a-f]+\):\n31C\n\n\(To call functions/, "only the new turn, plus the format reminder");
+    } finally {
+      await server.close();
+    }
+  });
+
+  await test("converts a Claude Code request (system blocks, tool_use, tool_result)", () => {
+    const req = fromAnthropic({
+      model: "claude-opus-5-5",
+      system: [{ type: "text", text: "You are Claude Code." }, { type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }],
+      messages: [
+        { role: "user", content: [{ type: "text", text: "list files" }] },
+        { role: "system", content: [{ type: "text", text: "Mid-conversation note." }] },
+        { role: "assistant", content: [{ type: "thinking", thinking: "..." }, { type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "ls" } }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: "a.txt" }] }, { type: "text", text: "now read it" }] },
+      ],
+      tools: [
+        { name: "Bash", description: "run", input_schema: { type: "object" } },
+        { type: "web_search_20250305", name: "web_search" },
+      ],
+      tool_choice: { type: "any" },
+    });
+    assert.deepEqual(req.messages.map((m) => m.role), ["system", "user", "system", "assistant", "tool", "user"]);
+    assert.equal(req.messages[0].content, "You are Claude Code.\nBe brief.");
+    assert.equal(req.messages[3].tool_calls![0].function.arguments, '{"command":"ls"}');
+    assert.equal(req.messages[4].tool_call_id, "toolu_1");
+    assert.equal(req.messages[4].content, "a.txt");
+    assert.deepEqual(req.tools!.map((t) => t.function.name), ["Bash"], "server-side tools are not offered");
+    assert.equal(req.tool_choice, "required");
+    assert.equal(aliasForClaudeModel("claude-opus-5-5"), "pro");
+    assert.equal(aliasForClaudeModel("claude-haiku-4-5-20251001"), "fastest");
+    assert.equal(aliasForClaudeModel("claude-sonnet-5"), "fast");
+  });
+
+  await test("Anthropic /v1/messages: plain answer, then a streamed tool call, continuing the thread", async () => {
+    const { server, base, driver } = await startFake([
+      "Hello from Gemini.",
+      '{"tool_calls": [{"name": "Bash", "arguments": {"command": "ls"}}]}',
+      "There is one file.",
+    ]);
+    const send = (body: unknown) =>
+      fetch(`${base}/v1/messages?beta=true`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": "anything" },
+        body: JSON.stringify(body),
+      });
+    const tools = [{ name: "Bash", description: "run a command", input_schema: { type: "object", properties: { command: { type: "string" } } } }];
+    try {
+      const plain = await (await send({ model: "claude-sonnet-5", max_tokens: 100, messages: [{ role: "user", content: "hi" }] })).json();
+      assert.equal(plain.type, "message");
+      assert.equal(plain.model, "claude-sonnet-5", "echoes the requested model");
+      assert.deepEqual(plain.content, [{ type: "text", text: "Hello from Gemini." }]);
+      assert.equal(plain.stop_reason, "end_turn");
+
+      const r = await send({ model: "claude-sonnet-5", max_tokens: 100, stream: true, tools, messages: [{ role: "user", content: "what files?" }] });
+      const events = (await r.text())
+        .split("\n\n")
+        .filter(Boolean)
+        .map((e) => JSON.parse(e.split("\n").find((l) => l.startsWith("data: "))!.slice(6)));
+      const types = events.map((e) => e.type).filter((t) => t !== "ping");
+      assert.deepEqual(types, ["message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop"]);
+      const start = events.find((e) => e.type === "content_block_start");
+      assert.equal(start.content_block.type, "tool_use");
+      assert.match(start.content_block.id, /^toolu_/);
+      assert.equal(events.find((e) => e.type === "content_block_delta").delta.partial_json, '{"command":"ls"}');
+      assert.equal(events.find((e) => e.type === "message_delta").delta.stop_reason, "tool_use");
+
+      // Claude Code sends the whole conversation back with the tool result.
+      const third = await (
+        await send({
+          model: "claude-sonnet-5",
+          max_tokens: 100,
+          tools,
+          messages: [
+            { role: "user", content: "what files?" },
+            { role: "assistant", content: [{ type: "tool_use", id: start.content_block.id, name: "Bash", input: { command: "ls" } }] },
+            { role: "user", content: [{ type: "tool_result", tool_use_id: start.content_block.id, content: "a.txt" }] },
+          ],
+        })
+      ).json();
+      assert.equal(third.content[0].text, "There is one file.");
+      assert.match(driver.prompts[2], /^Function result \(toolu_[0-9a-f]+\):\na\.txt/, "continued the thread with just the result");
+    } finally {
+      await server.close();
+    }
+  });
+
+  await test("a send that fails is retried once on a fresh thread", async () => {
+    const { server, base, driver } = await startFake(["recovered"]);
+    const realSend = driver.sendPrompt;
+    let attempts = 0;
+    driver.sendPrompt = async (text: string) => {
+      attempts++;
+      if (attempts === 1) throw new Error("locator.click: Timeout 10000ms exceeded.");
+      return realSend(text);
+    };
+    try {
+      const r = await (await post(base, { messages: [{ role: "user", content: "hi" }] })).json();
+      assert.equal(r.choices[0].message.content, "recovered");
+      assert.equal(attempts, 2);
+      assert.equal(driver.newConversationCalls, 2, "the retry started a clean thread");
     } finally {
       await server.close();
     }
