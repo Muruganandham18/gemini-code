@@ -89,6 +89,8 @@ SETTINGS: tuple[Setting, ...] = (
 
     Setting("profile", "Chrome profile folder", BROWSER, "path", "", "GEMINI_CODE_PROFILE",
             help="Holds a live Google session. Empty uses ~/.gemini-code/profile. Never share or commit it."),
+    Setting("gemini_url", "Gemini address", BROWSER, "text", "", "GEMINI_CODE_URL",
+            help="Only if your company gives Gemini its own address. Empty uses https://gemini.google.com."),
     Setting("chrome", "Chrome executable", BROWSER, "path", "", "GEMINI_CODE_CHROME",
             help="Only needed if Chrome isn't in its usual place."),
     Setting("shell", "Shell for commands", BROWSER, "text", "", "GEMINI_CODE_SHELL",

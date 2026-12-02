@@ -14,10 +14,12 @@ import {
   type ModelMenu,
 } from "./models.js";
 import { HTML_TO_MARKDOWN } from "./markdown.js";
+import { geminiUrls } from "./geminiUrl.js";
 
-const GEMINI_URL = "https://gemini.google.com/app";
-const GEMS_URL = "https://gemini.google.com/gems/view";
-const gemChatUrl = (id: string) => `https://gemini.google.com/gem/${id}`;
+const urls = geminiUrls();
+const GEMINI_URL = urls.app;
+const GEMS_URL = urls.gems;
+const gemChatUrl = urls.gem;
 
 export interface Gem {
   /** The id in the URL: a slug for Google's premade Gems, an opaque id for your own. */
@@ -300,7 +302,7 @@ export class GeminiDriver implements IGeminiDriver {
     // share one browser, and taking "the first Gemini tab" meant a second
     // instance would type into a tab another one was mid-conversation in —
     // both then fight over the same composer.
-    const candidates = this.context.pages().filter((p) => p.url().includes("gemini.google.com"));
+    const candidates = this.context.pages().filter((p) => urls.isGemini(p.url()));
     let claimed: Page | undefined;
     for (const candidate of candidates) {
       if (!(await this.isTabOwnedByAnother(candidate))) {
@@ -312,7 +314,7 @@ export class GeminiDriver implements IGeminiDriver {
     if (!claimed) {
       claimed = await this.context.newPage();
       await claimed.goto(GEMINI_URL, { waitUntil: "domcontentloaded" });
-    } else if (!claimed.url().includes("gemini.google.com")) {
+    } else if (!urls.isGemini(claimed.url())) {
       await claimed.goto(GEMINI_URL, { waitUntil: "domcontentloaded" });
     }
 

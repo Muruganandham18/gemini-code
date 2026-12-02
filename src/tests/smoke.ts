@@ -8,6 +8,7 @@
  * selector calibration (see README.md).
  */
 import assert from "node:assert/strict";
+import { geminiUrls, normalizeGeminiUrl } from "../driver/geminiUrl.js";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -2858,6 +2859,22 @@ async function main() {
     const memory = await readMemory(memRoot);
     assert.match(String(memory), /fake-tree\//, "original content preserved");
     assert.match(String(memory), /uses pnpm, not npm/, "note appended");
+  });
+
+  await test("a custom Gemini address is used for every Gemini page", () => {
+    assert.equal(normalizeGeminiUrl(undefined), "https://gemini.google.com");
+    assert.equal(normalizeGeminiUrl("gemini.google.com.rproxy.goskope.com"), "https://gemini.google.com.rproxy.goskope.com");
+    assert.equal(normalizeGeminiUrl("https://gemini.google.com.rproxy.goskope.com/app"), "https://gemini.google.com.rproxy.goskope.com");
+    assert.equal(normalizeGeminiUrl("https://ai.corp.example/gemini/app?hl=en"), "https://ai.corp.example/gemini");
+    assert.throws(() => normalizeGeminiUrl("ftp://x"), /http\(s\)/);
+    const u = geminiUrls("https://gemini.google.com.rproxy.goskope.com/");
+    assert.equal(u.app, "https://gemini.google.com.rproxy.goskope.com/app");
+    assert.equal(u.gems, "https://gemini.google.com.rproxy.goskope.com/gems/view");
+    assert.equal(u.gem("abc"), "https://gemini.google.com.rproxy.goskope.com/gem/abc");
+    assert.ok(u.isGemini("https://gemini.google.com.rproxy.goskope.com/app/123"));
+    assert.ok(u.isGemini("https://gemini.google.com/app"));
+    assert.ok(!u.isGemini("https://example.com/gemini.google.com"));
+    assert.equal(geminiUrls("").app, "https://gemini.google.com/app");
   });
 
   await rm(tmpDir, { recursive: true, force: true });

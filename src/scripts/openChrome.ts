@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveProfileDir } from "../driver/GeminiDriver.js";
+import { geminiUrls } from "../driver/geminiUrl.js";
 
 export const DEBUG_PORT = 9222;
 
@@ -93,7 +94,7 @@ function launchChrome(): void {
   const args = [
     `--remote-debugging-port=${DEBUG_PORT}`,
     `--user-data-dir=${profileDir}`,
-    "https://gemini.google.com/app",
+    geminiUrls().app,
   ];
 
   let command: string;

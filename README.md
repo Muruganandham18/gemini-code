@@ -319,6 +319,7 @@ Typing **while a task runs** steers it — your text is folded into the next tur
 | `GEMINI_CODE_STALL_TURNS` | `8` | failing turns before it's told to change approach |
 | `GEMINI_CODE_REPEAT_FAILURES` | `3` | identical failures before the same |
 | `GEMINI_CODE_PROFILE` | `~/.gemini-code/profile` | Chrome profile dir |
+| `GEMINI_CODE_URL` | `https://gemini.google.com` | Gemini address, for companies that serve it from their own URL (e.g. `https://gemini.google.com.<proxy>`). A host or a full `/app` link works |
 | `GEMINI_CODE_RESPONSE_TIMEOUT_MS` | `300000` | how long to wait for a reply |
 | `GEMINI_CODE_TURN_RETRIES` | `2` | re-sends before a turn fails |
 | `GEMINI_CODE_WORKER_RETRIES` | `1` | worker retries in a fresh tab |
